@@ -1,4 +1,4 @@
-package com.quizme.utils;
+package com.quizme.auth;
 
 import com.quizme.AppProperties;
 import jakarta.servlet.http.Cookie;

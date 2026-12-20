@@ -1,6 +1,7 @@
 package com.quizme;
 
 import com.quizme.dto.CredentialsLoginRequestDto;
+import com.quizme.dto.CurrentUserDto;
 import com.quizme.dto.RegisterCredentialsRequestDto;
 import com.quizme.dto.TokensDto;
 import com.quizme.entities.User;
@@ -9,8 +10,9 @@ import com.quizme.exceptionhandler.result.Failure;
 import com.quizme.exceptionhandler.result.FailureReason;
 import com.quizme.exceptionhandler.result.Result;
 import com.quizme.mappers.ResultToResponseEntityMapper;
-import com.quizme.utils.CookieUtil;
-import com.quizme.utils.JwtUtil;
+import com.quizme.auth.CookieUtil;
+import com.quizme.auth.JwtUtil;
+import com.quizme.repos.UserRepo;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -21,7 +23,9 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.client.RestTestClient;
 
 import java.util.Optional;
@@ -45,9 +49,35 @@ class AuthControllerTest {
     @MockitoBean
     private com.quizme.services.UserService userService;
     @MockitoBean
+    private UserRepo userRepo;
+    @MockitoBean
     private JwtUtil jwtUtil;
     @MockitoBean
     private CookieUtil cookieUtil;
+
+    @Test
+    @WithMockUser(username = "learner@example.com")
+    void currentUser_returnsOnlyTheAccountUsername() {
+        when(userRepo.findByEmail("learner@example.com"))
+                .thenReturn(Optional.of(new User("learner@example.com", "learner")));
+
+        restTestClient.get()
+                .uri("/api/me")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(CurrentUserDto.class)
+                .consumeWith(user -> {
+                    assertEquals("learner", user.getResponseBody().username());
+                });
+    }
+
+    @Test
+    void currentUser_requiresAuthentication() {
+        restTestClient.get()
+                .uri("/api/me")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
 
     @Test
     void register() {

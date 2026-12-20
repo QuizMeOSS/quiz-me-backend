@@ -3,7 +3,7 @@ package com.quizme.security;
 import com.quizme.AuthProperties;
 import com.quizme.AuthService;
 import com.quizme.dto.SsoLoginDto;
-import com.quizme.utils.CookieUtil;
+import com.quizme.auth.CookieUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.NonNull;
@@ -20,6 +20,7 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
 import java.util.List;
@@ -81,7 +82,8 @@ public class GithubOAuthSuccessHandler implements OAuthSuccessHandler {
         ResponseCookie accessCookie = cookieUtil.createAccessTokenCookie(result.accessToken());
         response.addHeader(HttpHeaders.SET_COOKIE, accessCookie.toString());
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie.toString());
-        response.sendRedirect(appProperties.getFrontendUrl());
+        response.sendRedirect(UriComponentsBuilder.fromUriString(appProperties.getFrontendUrl())
+                .pathSegment("home").build().toUriString());
     }
 
     @Nullable

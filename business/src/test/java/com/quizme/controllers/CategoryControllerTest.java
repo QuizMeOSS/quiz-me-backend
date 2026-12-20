@@ -1,6 +1,6 @@
 package com.quizme.controllers;
 
-import com.quizme.TokenToUserFilter;
+import com.quizme.auth.TokenToUserFilter;
 import com.quizme.dto.CreatedCategoryDto;
 import com.quizme.dto.NewCategoryDto;
 import com.quizme.entities.User;

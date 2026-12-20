@@ -1,6 +1,6 @@
-package com.quizme.auth;
+package com.quizme.gateway.auth;
 
-import com.quizme.TokenToUserFilter;
+import com.quizme.auth.TokenToUserFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;

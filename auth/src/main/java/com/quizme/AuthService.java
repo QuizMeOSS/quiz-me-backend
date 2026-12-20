@@ -9,7 +9,7 @@ import com.quizme.exceptionhandler.result.FailureReason;
 import com.quizme.exceptionhandler.result.Result;
 import com.quizme.repos.ExternalIdentityRepo;
 import com.quizme.repos.UserRepo;
-import com.quizme.utils.JwtUtil;
+import com.quizme.auth.JwtUtil;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionCallback;

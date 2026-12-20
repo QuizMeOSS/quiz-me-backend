@@ -1,6 +1,8 @@
 package com.quizme;
 
+import com.quizme.auth.CookieUtil;
 import com.quizme.dto.CredentialsLoginRequestDto;
+import com.quizme.dto.CurrentUserDto;
 import com.quizme.dto.RegisterCredentialsRequestDto;
 import com.quizme.dto.VerifyEmailRequestDto;
 import com.quizme.entities.User;
@@ -8,7 +10,7 @@ import com.quizme.exceptionhandler.ApiError;
 import com.quizme.exceptionhandler.result.FailureReason;
 import com.quizme.repos.UserCredentialsRepo;
 import com.quizme.repos.UserRepo;
-import com.quizme.utils.JwtUtil;
+import com.quizme.auth.JwtUtil;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.mail.MessagingException;
@@ -221,7 +223,7 @@ class AuthControllerIntegrationTest extends IntegrationTest {
         userCredentialsRepo.save(userCredentials);
 
         var requestDto = new CredentialsLoginRequestDto("email", "pw1");
-        restTestClient.post()
+        var loginResponse = restTestClient.post()
                 .uri("/api/login")
                 .body(requestDto)
                 .exchange()
@@ -244,7 +246,16 @@ class AuthControllerIntegrationTest extends IntegrationTest {
                 .expectCookie()
                 .sameSite("refresh_token", "Strict")
                 .expectCookie()
-                .maxAge("refresh_token", Duration.ofSeconds(appProperties.getAuth().getJwt().getRefreshTokenDuration() / 1000));
+                .maxAge("refresh_token", Duration.ofSeconds(appProperties.getAuth().getJwt().getRefreshTokenDuration() / 1000))
+                .returnResult(Void.class);
+
+        restTestClient.get()
+                .uri("/api/me")
+                .cookie(CookieUtil.ACCESS_TOKEN_COOKIE_NAME,
+                        loginResponse.getResponseCookies().getFirst(CookieUtil.ACCESS_TOKEN_COOKIE_NAME).getValue())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(CurrentUserDto.class).isEqualTo(new CurrentUserDto("name"));
     }
 
     @Test

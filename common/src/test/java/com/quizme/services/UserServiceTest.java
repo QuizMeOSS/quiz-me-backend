@@ -5,7 +5,7 @@ import com.quizme.entities.User;
 import com.quizme.exceptionhandler.result.Failure;
 import com.quizme.exceptionhandler.result.FailureReason;
 import com.quizme.repos.UserRepo;
-import com.quizme.utils.JwtUtil;
+import com.quizme.auth.JwtUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;

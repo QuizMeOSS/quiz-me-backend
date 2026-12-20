@@ -1,16 +1,18 @@
 package com.quizme;
 
 import com.quizme.dto.CredentialsLoginRequestDto;
+import com.quizme.dto.CurrentUserDto;
 import com.quizme.dto.RegisterCredentialsRequestDto;
 import com.quizme.dto.VerifyEmailRequestDto;
 import com.quizme.exceptionhandler.ApiError;
 import com.quizme.mappers.ResultToResponseEntityMapper;
-import com.quizme.utils.CookieUtil;
+import com.quizme.auth.CookieUtil;
+import com.quizme.repos.UserRepo;
+import com.quizme.services.UserService;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseCookie;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -19,17 +21,33 @@ public class AuthController {
 
     private final ResultToResponseEntityMapper responseMapper;
     private final AuthService authService;
-    private final com.quizme.services.UserService userService;
+    private final UserService userService;
+    private final UserRepo userRepo;
     private final CookieUtil cookieUtil;
 
     public AuthController(ResultToResponseEntityMapper responseMapper,
                           AuthService authService,
-                          com.quizme.services.UserService userService,
+                          UserService userService,
+                          UserRepo userRepo,
                           CookieUtil cookieUtil) {
         this.responseMapper = responseMapper;
         this.authService = authService;
         this.userService = userService;
+        this.userRepo = userRepo;
         this.cookieUtil = cookieUtil;
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<CurrentUserDto> currentUser(@AuthenticationPrincipal UserDetails authUser) {
+        if (authUser == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        return userRepo.findByEmail(authUser.getUsername())
+                .map(user -> ResponseEntity.ok()
+                        .cacheControl(CacheControl.noStore())
+                        .body(new CurrentUserDto(user.getUsername())))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
     }
 
     @PostMapping("/register")

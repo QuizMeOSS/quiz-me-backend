@@ -1,7 +1,7 @@
-package com.quizme.auth;
+package com.quizme.gateway.auth;
 
-import com.quizme.utils.CookieUtil;
-import com.quizme.utils.JwtUtil;
+import com.quizme.auth.CookieUtil;
+import com.quizme.auth.JwtUtil;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;

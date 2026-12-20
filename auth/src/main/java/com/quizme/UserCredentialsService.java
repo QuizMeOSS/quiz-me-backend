@@ -5,7 +5,7 @@ import com.quizme.entities.UserCredentials;
 import com.quizme.outbox.OutboxEventTypes;
 import com.quizme.outbox.OutboxService;
 import com.quizme.repos.UserCredentialsRepo;
-import com.quizme.utils.JwtUtil;
+import com.quizme.auth.JwtUtil;
 import org.jspecify.annotations.NonNull;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;

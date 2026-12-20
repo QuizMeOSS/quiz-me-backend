@@ -4,7 +4,7 @@ import com.quizme.AuthProperties;
 import com.quizme.AuthService;
 import com.quizme.dto.SsoLoginDto;
 import com.quizme.dto.TokensDto;
-import com.quizme.utils.CookieUtil;
+import com.quizme.auth.CookieUtil;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,12 +42,13 @@ class GithubOAuthSuccessHandlerTest {
     OAuth2AuthorizedClientService authorizedClientService = mock(OAuth2AuthorizedClientService.class);
     AuthService authService = mock(AuthService.class);
     CookieUtil cookieUtil = mock(CookieUtil.class);
-    AuthProperties authProperties = mock(AuthProperties.class);
+    AuthProperties authProperties = new AuthProperties();
 
     GithubOAuthSuccessHandler successHandler;
 
     @BeforeEach
     void setup() {
+        authProperties.setFrontendUrl("http://localhost:8000");
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
         RestClient restClient = builder.build();
@@ -210,8 +211,10 @@ class GithubOAuthSuccessHandlerTest {
         verify(httpResponse).addHeader(HttpHeaders.SET_COOKIE, refreshToken.toString());
     }
 
-    @Test
-    void userRedirectedToFrontendHomePage() throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:8000", "http://localhost:8000/"})
+    void userRedirectedToFrontendHomePage(String frontendUrl) throws IOException {
+        authProperties.setFrontendUrl(frontendUrl);
         var userEmail = "anEmail";
         var userId = 2;
 
@@ -236,6 +239,6 @@ class GithubOAuthSuccessHandlerTest {
         successHandler.onSuccess(null, httpResponse, mockAuth);
 
         // assert
-        verify(httpResponse).sendRedirect(authProperties.getFrontendUrl());
+        verify(httpResponse).sendRedirect("http://localhost:8000/home");
     }
 }

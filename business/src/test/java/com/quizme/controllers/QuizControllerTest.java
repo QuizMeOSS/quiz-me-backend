@@ -1,6 +1,6 @@
 package com.quizme.controllers;
 
-import com.quizme.TokenToUserFilter;
+import com.quizme.auth.TokenToUserFilter;
 import com.quizme.dto.NewQuizDto;
 import com.quizme.dto.QuizDto;
 import com.quizme.dto.QuizQuestionDto;

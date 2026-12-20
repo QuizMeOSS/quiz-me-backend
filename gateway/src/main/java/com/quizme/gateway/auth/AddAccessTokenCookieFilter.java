@@ -1,6 +1,6 @@
-package com.quizme.auth;
+package com.quizme.gateway.auth;
 
-import com.quizme.utils.CookieUtil;
+import com.quizme.auth.CookieUtil;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Component;
