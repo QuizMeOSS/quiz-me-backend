@@ -1,0 +1,1 @@
+- Whenever you edit a file, follow the same practices used in that file.

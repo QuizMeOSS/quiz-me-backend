@@ -43,6 +43,8 @@ CREATE TABLE questions (
     CONSTRAINT fk_question_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE INDEX questions_user_created_at_id_idx ON questions (user_id, created_at, id);
+
 CREATE TABLE questions_choices (
 	question_id BIGINT,
 	choice_id SMALLINT, -- if question has 4 choices, choice_id is [1-4]

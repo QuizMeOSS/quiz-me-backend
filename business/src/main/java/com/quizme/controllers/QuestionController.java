@@ -2,6 +2,7 @@ package com.quizme.controllers;
 
 import com.quizme.dto.QuestionDto;
 import com.quizme.dto.NewQuestionDto;
+import com.quizme.dto.SearchQuestionsDto;
 import com.quizme.mappers.ResultToResponseEntityMapper;
 import com.quizme.repos.UserRepo;
 import com.quizme.services.QuestionService;
@@ -27,6 +28,22 @@ public class QuestionController {
         this.responseMapper = responseMapper;
         this.questionService = questionService;
         this.userRepo = userRepo;
+    }
+
+    @GetMapping
+    public ResponseEntity<?> searchQuestions(
+            @ModelAttribute(binding = false) SearchQuestionsDto requestDto,
+            @AuthenticationPrincipal UserDetails authUser,
+            HttpServletRequest request
+    ) {
+        var user = userRepo.findByEmail(authUser.getUsername()).get();
+        var result = questionService.searchQuestions(requestDto, user);
+
+        if (result.failure() != null) {
+            return responseMapper.map(result, request.getRequestURI());
+        }
+
+        return ResponseEntity.ok(result.success());
     }
 
     @PostMapping
