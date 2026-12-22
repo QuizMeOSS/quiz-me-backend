@@ -37,6 +37,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @WebMvcTest(controllers = QuestionController.class,
@@ -150,6 +151,66 @@ class QuestionControllerTest {
 
         // verify the mapper was invoked to map the response to ApiError
         verify(mapper).map(result, "/api/questions");
+    }
+
+    @Test
+    @WithMockUser(username = "user@email.com")
+    void updateQuestion_returnsUpdatedQuestion() {
+        var user = new User("user@email.com", "u");
+        var body = new NewQuestionDto("q", Set.of(), Set.of(1L));
+        when(userRepo.findByEmail("user@email.com")).thenReturn(Optional.of(user));
+        when(questionService.updateQuestion(7L, body, user))
+                .thenReturn(Result.success(new Question(user, "q", Set.of(new Category(user.getId(), "c1")))));
+
+        restTestClient.put()
+                .uri("/api/questions/7")
+                .body(body)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(QuestionDto.class)
+                .consumeWith(response -> assertEquals("q", response.getResponseBody().question()));
+    }
+
+    @Test
+    @WithMockUser(username = "user@email.com")
+    void updateQuestion_failureIsMappedToApiError() {
+        Result<Question> result = Result.failure(new Failure(FailureReason.NOT_FOUND, "Question not found"));
+        when(questionService.updateQuestion(eq(7L), any(), any())).thenReturn(result);
+        when(userRepo.findByEmail(any())).thenReturn(Optional.of(mock(User.class)));
+
+        restTestClient.put()
+                .uri("/api/questions/7")
+                .body(new NewQuestionDto("", Set.of(), Set.of()))
+                .exchange();
+
+        verify(mapper).map(result, "/api/questions/7");
+    }
+
+    @Test
+    @WithMockUser(username = "user@email.com")
+    void deleteQuestion_returnsNoContent() {
+        var user = new User("user@email.com", "u");
+        when(userRepo.findByEmail("user@email.com")).thenReturn(Optional.of(user));
+        when(questionService.deleteQuestion(7L, user)).thenReturn(Result.success(null));
+
+        restTestClient.delete()
+                .uri("/api/questions/7")
+                .exchange()
+                .expectStatus().isNoContent();
+    }
+
+    @Test
+    @WithMockUser(username = "user@email.com")
+    void deleteQuestion_failureIsMappedToApiError() {
+        Result<Void> result = Result.failure(new Failure(FailureReason.NOT_FOUND, "Question not found"));
+        when(questionService.deleteQuestion(eq(7L), any())).thenReturn(result);
+        when(userRepo.findByEmail(any())).thenReturn(Optional.of(mock(User.class)));
+
+        restTestClient.delete()
+                .uri("/api/questions/7")
+                .exchange();
+
+        verify(mapper).map(result, "/api/questions/7");
     }
 
 }

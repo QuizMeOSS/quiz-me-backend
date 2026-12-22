@@ -5,16 +5,17 @@ import com.quizme.entities.User;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 @Repository
-public interface QuestionRepo extends CrudRepository<Question, Long> {
+public interface QuestionRepo extends JpaRepository<Question, Long> {
     String SEARCH_POSITIONS = """
             select q.id as id, q.createdAt as createdAt from Question q
             where q.user = :user
@@ -36,6 +37,11 @@ public interface QuestionRepo extends CrudRepository<Question, Long> {
 
     @EntityGraph(attributePaths = {"choices", "categories"})
     List<Question> findAllWithChoicesByUserAndIdIn(User user, Collection<Long> ids, Sort sort);
+
+    Optional<Question> findByIdAndUser(long id, User user);
+
+    // Quizzes keep their own copy of the choices, so the database cascades the removal from them.
+    long deleteByIdAndUser(long id, User user);
 
     @Query(SEARCH_POSITIONS + """
               and (q.createdAt, q.id) > (:cursorDate, :cursorId)

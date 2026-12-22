@@ -84,4 +84,16 @@ public class Question {
     public void setChoices(Set<QuestionChoice> choices) {
         this.choices = choices;
     }
+
+    public void setQuestion(String question) {
+        this.question = question;
+    }
+
+    public void setCategories(Set<Category> categories) {
+        this.categories = categories;
+    }
+
+    public void setAiGeneratedChoicesCount(int aiGeneratedChoicesCount) {
+        this.aiGeneratedChoicesCount = aiGeneratedChoicesCount;
+    }
 }

@@ -17,6 +17,7 @@ import com.quizme.repos.QuestionChoiceRepo;
 import com.quizme.repos.QuestionRepo;
 import org.hibernate.exception.ConstraintViolationException;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -117,19 +119,98 @@ public class QuestionService {
         }
     }
 
+    private static boolean isUniqueViolation(DataIntegrityViolationException e) {
+        return e.getCause() instanceof ConstraintViolationException constraintViolationException
+                && constraintViolationException.getKind().equals(ConstraintViolationException.ConstraintKind.UNIQUE);
+    }
+
     @Idempotent(payload = "requestDto")
     public Result<Question> createQuestion(NewQuestionDto requestDto,
                                            User user, String idempotencyKey) {
+        var failure = validate(requestDto);
+        if (failure != null) {
+            return Result.failure(failure);
+        }
+        var categories = findCategories(requestDto, user);
+        if (categories.failure() != null) {
+            return Result.failure(categories.failure());
+        }
+
+        var question = new Question(user, requestDto.question(), categories.success(), requestDto.aiGeneratedChoicesCount());
+        return saveQuestionOrReturnErrorIfExists(question, requestDto.choices());
+
+    }
+
+    /**
+     * Replaces the editable fields of a question. The creation date is left untouched.
+     */
+    public Result<Question> updateQuestion(long id, NewQuestionDto requestDto, User user) {
+        var failure = validate(requestDto);
+        if (failure != null) {
+            return Result.failure(failure);
+        }
+        var categories = findCategories(requestDto, user);
+        if (categories.failure() != null) {
+            return Result.failure(categories.failure());
+        }
+
+        try {
+            return transactionTemplate.execute(_ -> {
+                var question = questionRepo.findByIdAndUser(id, user).orElse(null);
+                if (question == null) {
+                    return Result.failure(new Failure(FailureReason.NOT_FOUND, "Question not found"));
+                }
+
+                question.setQuestion(requestDto.question());
+                question.setCategories(categories.success());
+                question.setAiGeneratedChoicesCount(requestDto.aiGeneratedChoicesCount());
+                // flush now so a duplicate question surfaces here and not at commit
+                var savedQuestion = questionRepo.saveAndFlush(question);
+
+                questionChoiceRepo.deleteAllByQuestionId(id);
+                var savedChoices = saveQuestionChoices(savedQuestion, requestDto.choices());
+                savedQuestion.setChoices(new HashSet<>(savedChoices));
+
+                return Result.success(savedQuestion);
+            });
+        } catch (DataIntegrityViolationException e) {
+            if (isUniqueViolation(e)) {
+                return Result.failure(new Failure(FailureReason.ALREADY_EXISTS, "Question already exists"));
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Deletes a question of the user. Quizzes that included it are kept, without the question.
+     */
+    @Transactional
+    public Result<Void> deleteQuestion(long id, User user) {
+        if (questionRepo.deleteByIdAndUser(id, user) == 0) {
+            return Result.failure(new Failure(FailureReason.NOT_FOUND, "Question not found"));
+        }
+        return Result.success(null);
+    }
+
+    /**
+     * @return the first problem found in the request, or null if it is valid
+     */
+    @Nullable
+    private Failure validate(NewQuestionDto requestDto) {
         if (requestDto.question().isEmpty()) {
-            return Result.failure(new Failure(FailureReason.VALIDATION_FAILED, "Question can't be empty"));
+            return new Failure(FailureReason.VALIDATION_FAILED, "Question can't be empty");
         }
         if (requestDto.choices().stream().noneMatch(QuestionChoiceDto::isCorrect)) {
-            return Result.failure(new Failure(FailureReason.VALIDATION_FAILED, "Please provide an answer to the question"));
+            return new Failure(FailureReason.VALIDATION_FAILED, "Please provide an answer to the question");
         }
         if (requestDto.aiGeneratedChoicesCount() < 0 || requestDto.aiGeneratedChoicesCount() > MAX_AI_GENERATED_CHOICES) {
-            return Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
-                    "Number of AI generated choices must be between 0 and " + MAX_AI_GENERATED_CHOICES));
+            return new Failure(FailureReason.VALIDATION_FAILED,
+                    "Number of AI generated choices must be between 0 and " + MAX_AI_GENERATED_CHOICES);
         }
+        return null;
+    }
+
+    private Result<Set<Category>> findCategories(NewQuestionDto requestDto, User user) {
         Set<Category> categories;
         try {
             categories = new HashSet<>(categoryService.getCategoriesByIdsForUser(user, requestDto.categories()));
@@ -139,10 +220,7 @@ public class QuestionService {
         if (categories.isEmpty()) {
             return Result.failure(new Failure(FailureReason.VALIDATION_FAILED, "Question must belong to at least one category"));
         }
-
-        var question = new Question(user, requestDto.question(), categories, requestDto.aiGeneratedChoicesCount());
-        return saveQuestionOrReturnErrorIfExists(question, requestDto.choices());
-
+        return Result.success(categories);
     }
 
     @NonNull
@@ -164,8 +242,7 @@ public class QuestionService {
                 return Result.success(savedQuestion);
             });
         } catch (DataIntegrityViolationException e) {
-            if (e.getCause() instanceof ConstraintViolationException constraintViolationException
-                    && constraintViolationException.getKind().equals(ConstraintViolationException.ConstraintKind.UNIQUE)) {
+            if (isUniqueViolation(e)) {
                 // expected scenario, wrap it in Result
                 return Result.failure(
                         new Failure(FailureReason.ALREADY_EXISTS, "Question already exists")
@@ -179,7 +256,9 @@ public class QuestionService {
     private List<QuestionChoice> saveQuestionChoices(Question question, Set<QuestionChoiceDto> choicesDto) {
         Set<QuestionChoice> choices = new HashSet<>();
         short choiceId = 1;
-        for (QuestionChoiceDto choiceDto : choicesDto) {
+        // keep the order of choices the client chose
+        var ordered = choicesDto.stream().sorted(Comparator.comparingInt(QuestionChoiceDto::id)).toList();
+        for (QuestionChoiceDto choiceDto : ordered) {
             choices.add(new QuestionChoice(question.getId(), choiceId++, choiceDto.choice(), choiceDto.isCorrect()));
         }
         return questionChoiceRepo.saveAll(choices);

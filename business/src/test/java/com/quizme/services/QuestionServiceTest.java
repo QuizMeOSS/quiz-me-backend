@@ -31,6 +31,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.LongStream;
 
@@ -135,6 +136,105 @@ class QuestionServiceTest {
                         tuple("c", true),
                         tuple("choice2", false)
                 );
+    }
+
+    @Test
+    void createQuestion_keepsChoicesOrderingReceivedFromFrontend() {
+        when(questionRepo.save(any())).thenAnswer(i -> i.getArguments()[0]);
+        when(questionChoiceRepo.saveAll(any()))
+                .thenAnswer(i -> new ArrayList<>((Set) i.getArguments()[0]));
+        when(transactionTemplate.execute(any()))
+                .thenAnswer(invocation -> ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(null));
+        when(categoryService.getCategoriesByIdsForUser(any(), any())).thenReturn(List.of(new Category(1, "C1")));
+        var choices = Set.of(new QuestionChoiceDto(3, "third", false), new QuestionChoiceDto(1, "first", true),
+                new QuestionChoiceDto(2, "second", false));
+
+        var result = questionService.createQuestion(new NewQuestionDto("q", choices, Set.of(1L)),
+                new User("email", "username"), "k");
+
+        assertThat(result.success().getChoices())
+                .extracting(c -> c.getId().getChoiceId(), QuestionChoice::getChoice)
+                .containsExactlyInAnyOrder(tuple((short) 1, "first"), tuple((short) 2, "second"),
+                        tuple((short) 3, "third"));
+    }
+
+    @Test
+    void updateQuestion_replacesEditableFieldsAndChoices_keepingCreationDate() {
+        var user = new User("email", "username");
+        var category = new Category(user.getId(), "C1");
+        var existing = new Question(user, "old", Set.of(), 0);
+        var createdAt = existing.getCreatedAt();
+        when(categoryService.getCategoriesByIdsForUser(any(), any())).thenReturn(List.of(category));
+        when(transactionTemplate.execute(any()))
+                .thenAnswer(invocation -> ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(null));
+        when(questionRepo.findByIdAndUser(5L, user)).thenReturn(Optional.of(existing));
+        when(questionRepo.saveAndFlush(any())).thenAnswer(i -> i.getArguments()[0]);
+        when(questionChoiceRepo.saveAll(any())).thenAnswer(i -> new ArrayList<>((Set) i.getArguments()[0]));
+
+        var result = questionService.updateQuestion(5L, new NewQuestionDto("new", Set.of(choice), Set.of(1L), 3), user);
+
+        verify(questionChoiceRepo).deleteAllByQuestionId(5L);
+        assertEquals("new", result.success().getQuestion());
+        assertEquals(Set.of(category), result.success().getCategories());
+        assertEquals(3, result.success().getAiGeneratedChoicesCount());
+        assertEquals(createdAt, result.success().getCreatedAt());
+        assertThat(result.success().getChoices())
+                .extracting(QuestionChoice::getChoice, QuestionChoice::isCorrect)
+                .containsExactly(tuple("c", true));
+    }
+
+    @Test
+    void updateQuestion_returnsNotFound_whenQuestionIsNotTheUsers() {
+        var user = new User("email", "username");
+        when(categoryService.getCategoriesByIdsForUser(any(), any())).thenReturn(List.of(new Category(1, "C1")));
+        when(transactionTemplate.execute(any()))
+                .thenAnswer(invocation -> ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(null));
+        when(questionRepo.findByIdAndUser(5L, user)).thenReturn(Optional.empty());
+
+        var result = questionService.updateQuestion(5L, new NewQuestionDto("q", Set.of(choice), Set.of(1L)), user);
+
+        assertEquals(Result.failure(new Failure(FailureReason.NOT_FOUND, "Question not found")), result);
+        verifyNoInteractions(questionChoiceRepo);
+    }
+
+    @Test
+    void updateQuestion_returnsFailure_whenQuestionTextExists() {
+        when(categoryService.getCategoriesByIdsForUser(any(), any())).thenReturn(List.of(new Category(1, "C1")));
+        when(transactionTemplate.execute(any()))
+                .thenThrow(new DataIntegrityViolationException("dup", new ConstraintViolationException(
+                        "duplicate", null, ConstraintViolationException.ConstraintKind.UNIQUE, "user_question")));
+
+        var result = questionService.updateQuestion(5L, new NewQuestionDto("q", Set.of(choice), Set.of(1L)),
+                mock(User.class));
+
+        assertEquals(Result.failure(new Failure(FailureReason.ALREADY_EXISTS, "Question already exists")), result);
+    }
+
+    @Test
+    void updateQuestion_returnsFailure_whenNoCategoryProvided() {
+        var result = questionService.updateQuestion(5L, new NewQuestionDto("q", Set.of(choice), Set.of()),
+                mock(User.class));
+
+        assertEquals(Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
+                "Question must belong to at least one category")), result);
+        verifyNoInteractions(transactionTemplate);
+    }
+
+    @Test
+    void deleteQuestion_returnsSuccess_whenDeleted() {
+        var user = mock(User.class);
+        when(questionRepo.deleteByIdAndUser(5L, user)).thenReturn(1L);
+
+        assertEquals(Result.success(null), questionService.deleteQuestion(5L, user));
+    }
+
+    @Test
+    void deleteQuestion_returnsNotFound_whenNothingDeleted() {
+        var user = mock(User.class);
+        when(questionRepo.deleteByIdAndUser(5L, user)).thenReturn(0L);
+
+        assertEquals(Result.failure(new Failure(FailureReason.NOT_FOUND, "Question not found")),
+                questionService.deleteQuestion(5L, user));
     }
 
     @Test

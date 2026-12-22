@@ -95,7 +95,7 @@ CREATE TABLE quizzes_attempts (
     choice_id SMALLINT NOT NULL,
 	PRIMARY KEY (quiz_id, question_id),
     CONSTRAINT fk_qa_choice FOREIGN KEY (quiz_id, question_id, choice_id)
-        REFERENCES quizzes_choices(quiz_id, question_id, choice_id)
+        REFERENCES quizzes_choices (quiz_id, question_id, choice_id) ON DELETE CASCADE -- deleting a question removes its attempts, not the quiz
 );
 
 CREATE TABLE outbox_events

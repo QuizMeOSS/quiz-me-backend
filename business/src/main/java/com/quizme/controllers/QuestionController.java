@@ -64,4 +64,37 @@ public class QuestionController {
 
         return ResponseEntity.ok(QuestionDto.fromEntity(result.success()));
     }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<?> updateQuestion(
+            @PathVariable long id,
+            @RequestBody NewQuestionDto requestDto,
+            @AuthenticationPrincipal UserDetails authUser,
+            HttpServletRequest request
+    ) {
+        var user = userRepo.findByEmail(authUser.getUsername()).get();
+        var result = questionService.updateQuestion(id, requestDto, user);
+
+        if (result.failure() != null) {
+            return responseMapper.map(result, request.getRequestURI());
+        }
+
+        return ResponseEntity.ok(QuestionDto.fromEntity(result.success()));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteQuestion(
+            @PathVariable long id,
+            @AuthenticationPrincipal UserDetails authUser,
+            HttpServletRequest request
+    ) {
+        var user = userRepo.findByEmail(authUser.getUsername()).get();
+        var result = questionService.deleteQuestion(id, user);
+
+        if (result.failure() != null) {
+            return responseMapper.map(result, request.getRequestURI());
+        }
+
+        return ResponseEntity.noContent().build();
+    }
 }

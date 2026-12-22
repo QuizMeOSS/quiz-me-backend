@@ -138,6 +138,101 @@ class QuestionControllerIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void updateQuestion_replacesFieldsAndChoices_withoutChangingCreationDate() {
+        var oldCategory = createCategory("Old", user);
+        var newCategory = createCategory("New", user);
+        var id = saveQuestion("Old text", user, Set.of(oldCategory), Set.of(choice));
+        var createdAt = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE questions SET created_at = ? WHERE id = ?", createdAt, id);
+        var body = new NewQuestionDto("New text",
+                Set.of(new QuestionChoiceDto(1, "x", false), new QuestionChoiceDto(2, "y", true)),
+                Set.of(newCategory), 4);
+
+        var updated = restTestClient.put()
+                .uri("/api/questions/{id}", id)
+                .body(body)
+                .cookie("access_token", accessToken)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(QuestionDto.class)
+                .returnResult().getResponseBody();
+
+        assertEquals("New text", updated.question());
+        assertEquals(Set.of(newCategory), updated.categories());
+        assertEquals(4, updated.aiGeneratedChoicesCount());
+        assertEquals(createdAt, updated.createdAt());
+        var stored = search("/api/questions?q=new").questions().getFirst();
+        assertEquals(body.choices(), stored.choices());
+        assertEquals(createdAt, stored.createdAt());
+    }
+
+    @Test
+    void updateQuestion_returnsHttp409_whenTextBelongsToAnotherQuestion() {
+        var category = createCategory("Science", user);
+        saveQuestion("First", user, Set.of(category), Set.of(choice));
+        var second = saveQuestion("Second", user, Set.of(category), Set.of(choice));
+
+        restTestClient.put()
+                .uri("/api/questions/{id}", second)
+                .body(new NewQuestionDto("first", Set.of(choice), Set.of(category)))
+                .cookie("access_token", accessToken)
+                .exchange()
+                .expectStatus().isEqualTo(409);
+    }
+
+    @Test
+    void updateAndDeleteQuestion_returnHttp404_whenQuestionBelongsToAnotherUser() {
+        var otherUser = userRepo.save(new User("otherEmail", "otherName"));
+        var otherCategory = createCategory("Other", otherUser);
+        var id = saveQuestion("Not mine", otherUser, Set.of(otherCategory), Set.of(choice));
+        var category = createCategory("Mine", user);
+
+        restTestClient.put()
+                .uri("/api/questions/{id}", id)
+                .body(new NewQuestionDto("Hijacked", Set.of(choice), Set.of(category)))
+                .cookie("access_token", accessToken)
+                .exchange()
+                .expectStatus().isNotFound();
+        restTestClient.delete()
+                .uri("/api/questions/{id}", id)
+                .cookie("access_token", accessToken)
+                .exchange()
+                .expectStatus().isNotFound();
+
+        assertEquals("Not mine", jdbcTemplate.queryForObject("SELECT question FROM questions WHERE id = ?",
+                String.class, id));
+    }
+
+    @Test
+    void deleteQuestion_removesQuestionFromQuizzesButKeepsTheQuiz() {
+        var category = createCategory("Science", user);
+        var id = saveQuestion("Used in a quiz", user, Set.of(category), Set.of(choice));
+        var kept = saveQuestion("Stays in the quiz", user, Set.of(category), Set.of(choice));
+        var quizId = jdbcTemplate.queryForObject("INSERT INTO quizzes (user_id) VALUES (?) RETURNING id",
+                Long.class, user.getId());
+        for (var questionId : List.of(id, kept)) {
+            jdbcTemplate.update("INSERT INTO quizzes_questions (quiz_id, question_id) VALUES (?, ?)", quizId, questionId);
+            jdbcTemplate.update("INSERT INTO quizzes_choices VALUES (?, ?, 1, 'c1', true)", quizId, questionId);
+            jdbcTemplate.update("INSERT INTO quizzes_attempts VALUES (?, ?, 1)", quizId, questionId);
+        }
+
+        restTestClient.delete()
+                .uri("/api/questions/{id}", id)
+                .cookie("access_token", accessToken)
+                .exchange()
+                .expectStatus().isNoContent();
+
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM questions WHERE id = ?", Integer.class, id));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM questions_choices WHERE question_id = ?",
+                Integer.class, id));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM quizzes WHERE id = ?", Integer.class, quizId));
+        assertEquals(List.of(kept), jdbcTemplate.queryForList(
+                "SELECT question_id FROM quizzes_attempts WHERE quiz_id = ?", Long.class, quizId));
+        assertEquals(List.of(kept), jdbcTemplate.queryForList(
+                "SELECT question_id FROM quizzes_questions WHERE quiz_id = ?", Long.class, quizId));
+    }
+
+    @Test
     void createQuestion_questionReturned_whenUniqueQuestion() {
         categoryService.createCategory(new NewCategoryDto("new"), user, "k");
         var requestDto = new NewQuestionDto("newQ", Set.of(choice), Set.of(1L));
