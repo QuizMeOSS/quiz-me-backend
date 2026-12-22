@@ -2,7 +2,11 @@ package com.quizme.services;
 
 import com.quizme.dto.NewQuestionDto;
 import com.quizme.dto.QuestionChoiceDto;
+import com.quizme.dto.QuestionDto;
+import com.quizme.dto.QuestionSearchPageDto;
+import com.quizme.dto.SearchQuestionsDto;
 import com.quizme.entities.Category;
+import com.quizme.entities.Question;
 import com.quizme.entities.QuestionChoice;
 import com.quizme.entities.User;
 import com.quizme.exceptionhandler.result.Failure;
@@ -13,23 +17,31 @@ import com.quizme.repos.QuestionRepo;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -202,5 +214,157 @@ class QuestionServiceTest {
 
         assertEquals(Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
                 "EX MESSAGE")), result);
+    }
+
+    @Test
+    void searchQuestions_returnsEmptyPage_whenNoQuestionsMatch() {
+        var user = new User("email", "username");
+        var requestDto = new SearchQuestionsDto("", null, Set.of(), Sort.Direction.DESC, null);
+        when(questionRepo.searchPositionsDescending(user, "", null, Set.of(), false,
+                LocalDateTime.of(9999, 12, 31, 23, 59, 59), Long.MAX_VALUE, 21))
+                .thenReturn(List.of());
+
+        var result = questionService.searchQuestions(requestDto, user);
+
+        assertEquals(Result.success(new QuestionSearchPageDto(List.of(), null)), result);
+        // no need to find choices since they are no questions
+        verify(questionRepo, never()).findAllWithChoicesByUserAndIdIn(any(), any(), any());
+    }
+
+    /**
+     * Given 20 questions with the same creation timestamp, return all 20 in descending ID order.
+     * If there is a 21st match, leave it for the next page and use the 20th question as the cursor.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void searchQuestions_returnsNextCursor_onlyWhenMoreQuestionsMatch(boolean hasMoreQuestions) {
+        var user = new User("email", "username");
+        var createdAt = LocalDateTime.of(2026, 1, 1, 12, 0, 0, 123_456_000);
+        var ids = LongStream.iterate(21, id -> id - 1).limit(20).boxed().toList();
+        var positions = new ArrayList<QuestionRepo.SearchPosition>();
+        ids.forEach(id -> positions.add(new SearchPosition(id, createdAt)));
+        if (hasMoreQuestions) {
+            positions.add(new SearchPosition(1L, createdAt));
+        }
+        var questions = ids.stream()
+                .map(id -> mockQuestion(id, "Question " + id, Set.of(), Set.of(), createdAt))
+                .toList();
+        when(questionRepo.searchPositionsDescending(user, "", null, Set.of(), false,
+                LocalDateTime.of(9999, 12, 31, 23, 59, 59), Long.MAX_VALUE, 21))
+                .thenReturn(positions);
+        when(questionRepo.findAllWithChoicesByUserAndIdIn(user, ids, Sort.by(Sort.Direction.DESC, "createdAt", "id")))
+                .thenReturn(questions);
+
+        var result = questionService.searchQuestions(
+                new SearchQuestionsDto("", null, Set.of(), Sort.Direction.DESC, null), user);
+
+        assertThat(result.success().questions()).extracting(QuestionDto::id).containsExactlyElementsOf(ids);
+        assertEquals(hasMoreQuestions ? "2026-01-01T12:00:00.123456_2" : null, result.success().nextCursor());
+    }
+
+    /**
+     * Without a cursor, start an ascending search at the earliest timestamp and ID zero
+     * so the first matching question is included.
+     */
+    @Test
+    void searchQuestions_returnsFirstPage_whenAscendingWithoutCursor() {
+        var user = new User("email", "username");
+        var createdAt = LocalDateTime.of(2026, 1, 1, 12, 0);
+        var question = mockQuestion(1L, "First question", Set.of(), Set.of(), createdAt);
+        var requestDto = new SearchQuestionsDto("", null, Set.of(), Sort.Direction.ASC, null);
+        when(questionRepo.searchPositionsAscending(user, "", null, Set.of(), false,
+                LocalDateTime.of(1, 1, 1, 0, 0), 0L, 21))
+                .thenReturn(List.of(new SearchPosition(1L, createdAt)));
+        when(questionRepo.findAllWithChoicesByUserAndIdIn(user, List.of(1L), Sort.by(Sort.Direction.ASC, "createdAt", "id")))
+                .thenReturn(List.of(question));
+
+        var result = questionService.searchQuestions(requestDto, user);
+
+        var expected = new QuestionDto(1L, "First question", Set.of(), Set.of(), createdAt);
+        assertEquals(Result.success(new QuestionSearchPageDto(List.of(expected), null)), result);
+    }
+
+    /**
+     * Continue an ascending search after a cursor when the next match has the same creation
+     * timestamp but a higher ID. Keep the text, choice-count, and category filters, and return
+     * the remaining question with its choices and category but no next cursor.
+     */
+    @Test
+    void searchQuestions_returnsMatchingQuestions_whenContinuingAscendingSearch() {
+        var user = new User("email", "username");
+        var createdAt = LocalDateTime.of(2026, 1, 1, 12, 0, 0, 123_456_000);
+        var category = mock(Category.class);
+        when(category.getId()).thenReturn(1L);
+        var question = mockQuestion(8L, "Matching question", Set.of(category),
+                Set.of(new QuestionChoice(8L, (short) 1, "c", true)), createdAt);
+        var requestDto = new SearchQuestionsDto("match", 1, Set.of(1L), Sort.Direction.ASC,
+                "2026-01-01T12:00:00.123456_7");
+        when(questionRepo.searchPositionsAscending(user, "match", 1, Set.of(1L), true, createdAt, 7L, 21))
+                .thenReturn(List.of(new SearchPosition(8L, createdAt)));
+        when(questionRepo.findAllWithChoicesByUserAndIdIn(user, List.of(8L), Sort.by(Sort.Direction.ASC, "createdAt", "id")))
+                .thenReturn(List.of(question));
+
+        var result = questionService.searchQuestions(requestDto, user);
+
+        var expected = new QuestionDto(8L, "Matching question", Set.of(choice), Set.of(1L), createdAt);
+        assertEquals(Result.success(new QuestionSearchPageDto(List.of(expected), null)), result);
+    }
+
+    /**
+     * Continue a descending search when the only remaining match shares the cursor's creation
+     * timestamp but has a lower ID. Return that question without another cursor.
+     */
+    @Test
+    void searchQuestions_returnsMatchingQuestions_whenContinuingDescendingSearch() {
+        var user = new User("email", "username");
+        var createdAt = LocalDateTime.of(2026, 1, 1, 12, 0, 0, 123_456_000);
+        var question = mockQuestion(7L, "Matching question", Set.of(),
+                Set.of(new QuestionChoice(7L, (short) 1, "c", true)), createdAt);
+        var requestDto = new SearchQuestionsDto("match", null, Set.of(), Sort.Direction.DESC,
+                "2026-01-01T12:00:00.123456_8");
+        when(questionRepo.searchPositionsDescending(user, "match", null, Set.of(), false, createdAt, 8L, 21))
+                .thenReturn(List.of(new SearchPosition(7L, createdAt)));
+        when(questionRepo.findAllWithChoicesByUserAndIdIn(user, List.of(7L), Sort.by(Sort.Direction.DESC, "createdAt", "id")))
+                .thenReturn(List.of(question));
+
+        var result = questionService.searchQuestions(requestDto, user);
+
+        var expected = new QuestionDto(7L, "Matching question", Set.of(choice), Set.of(), createdAt);
+        assertEquals(Result.success(new QuestionSearchPageDto(List.of(expected), null)), result);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"invalid", "invalid-date_7", "2026-01-01T12:00_invalid-id", "2026-01-01T12:00_0"})
+    void searchQuestions_returnsFailure_whenCursorIsInvalid(String cursor) {
+        var requestDto = new SearchQuestionsDto("", null, Set.of(), Sort.Direction.DESC, cursor);
+
+        var result = questionService.searchQuestions(requestDto, mock(User.class));
+
+        assertEquals(Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
+                "Invalid question search cursor")), result);
+        verifyNoInteractions(questionRepo);
+    }
+
+    private Question mockQuestion(long id, String text, Set<Category> categories,
+                                  Set<QuestionChoice> choices, LocalDateTime createdAt) {
+        var question = mock(Question.class);
+        when(question.getId()).thenReturn(id);
+        when(question.getQuestion()).thenReturn(text);
+        when(question.getCategories()).thenReturn(categories);
+        when(question.getChoices()).thenReturn(choices);
+        when(question.getCreatedAt()).thenReturn(createdAt);
+        return question;
+    }
+
+    private record SearchPosition(long id, LocalDateTime createdAt) implements QuestionRepo.SearchPosition {
+        @Override
+        public Long getId() {
+            return id;
+        }
+
+        @Override
+        public LocalDateTime getCreatedAt() {
+            return createdAt;
+        }
     }
 }
