@@ -33,6 +33,7 @@ import java.util.Set;
 public class QuestionService {
 
     private static final int SEARCH_PAGE_SIZE = 20;
+    private static final int MAX_AI_GENERATED_CHOICES = 10;
 
     private final QuestionRepo questionRepo;
     private final CategoryService categoryService;
@@ -125,6 +126,10 @@ public class QuestionService {
         if (requestDto.choices().stream().noneMatch(QuestionChoiceDto::isCorrect)) {
             return Result.failure(new Failure(FailureReason.VALIDATION_FAILED, "Please provide an answer to the question"));
         }
+        if (requestDto.aiGeneratedChoicesCount() < 0 || requestDto.aiGeneratedChoicesCount() > MAX_AI_GENERATED_CHOICES) {
+            return Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
+                    "Number of AI generated choices must be between 0 and " + MAX_AI_GENERATED_CHOICES));
+        }
         Set<Category> categories;
         try {
             categories = new HashSet<>(categoryService.getCategoriesByIdsForUser(user, requestDto.categories()));
@@ -135,7 +140,7 @@ public class QuestionService {
             return Result.failure(new Failure(FailureReason.VALIDATION_FAILED, "Question must belong to at least one category"));
         }
 
-        var question = new Question(user, requestDto.question(), categories);
+        var question = new Question(user, requestDto.question(), categories, requestDto.aiGeneratedChoicesCount());
         return saveQuestionOrReturnErrorIfExists(question, requestDto.choices());
 
     }

@@ -39,6 +39,7 @@ CREATE TABLE questions (
     user_id bigint NOT NULL,
     question citext NOT NULL UNIQUE, -- to ignore case
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    ai_generated_choices_count INT NOT NULL DEFAULT 0, -- extra choices to generate when a quiz is created
     CONSTRAINT user_question UNIQUE (user_id, question),
     CONSTRAINT fk_question_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

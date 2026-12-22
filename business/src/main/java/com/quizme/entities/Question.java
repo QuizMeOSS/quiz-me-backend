@@ -40,13 +40,21 @@ public class Question {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Column(name = "ai_generated_choices_count", nullable = false)
+    private int aiGeneratedChoicesCount;
+
     protected Question() {
     }
 
     public Question(User user, String question, Set<Category> categories) {
+        this(user, question, categories, 0);
+    }
+
+    public Question(User user, String question, Set<Category> categories, int aiGeneratedChoicesCount) {
         this.user = user;
         this.question = question;
         this.categories = categories;
+        this.aiGeneratedChoicesCount = aiGeneratedChoicesCount;
     }
 
     public long getId() {
@@ -67,6 +75,10 @@ public class Question {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public int getAiGeneratedChoicesCount() {
+        return aiGeneratedChoicesCount;
     }
 
     public void setChoices(Set<QuestionChoice> choices) {

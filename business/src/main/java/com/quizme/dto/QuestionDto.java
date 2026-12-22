@@ -12,12 +12,18 @@ public record QuestionDto(
         String question,
         Set<QuestionChoiceDto> choices,
         Set<Long> categories,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        int aiGeneratedChoicesCount
 ) {
+    public QuestionDto(long id, String question, Set<QuestionChoiceDto> choices, Set<Long> categories,
+                       LocalDateTime createdAt) {
+        this(id, question, choices, categories, createdAt, 0);
+    }
+
     public static QuestionDto fromEntity(Question question) {
         return new QuestionDto(question.getId(), question.getQuestion(),
                 QuestionChoiceDto.fromEntities(question.getChoices()),
                 question.getCategories().stream().map(Category::getId).collect(Collectors.toSet()),
-                question.getCreatedAt());
+                question.getCreatedAt(), question.getAiGeneratedChoicesCount());
     }
 }

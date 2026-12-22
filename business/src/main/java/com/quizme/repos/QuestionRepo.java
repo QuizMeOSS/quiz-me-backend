@@ -21,7 +21,7 @@ public interface QuestionRepo extends CrudRepository<Question, Long> {
               and (:query = '' or locate(lower(:query), lower(q.question)) > 0
                    or exists (select 1 from QuestionChoice c where c.id.questionId = q.id
                               and locate(lower(:query), lower(c.choice)) > 0))
-              and (:choiceCount is null or size(q.choices) = :choiceCount)
+              and (:choiceCount is null or size(q.choices) + q.aiGeneratedChoicesCount = :choiceCount)
               and (:filterCategories = false
                    or exists (select 1 from Question categorized join categorized.categories c
                               where categorized.id = q.id and c.id in :categoryIds))

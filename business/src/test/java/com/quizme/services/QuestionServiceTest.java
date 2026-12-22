@@ -138,6 +138,38 @@ class QuestionServiceTest {
     }
 
     @Test
+    void createQuestion_storesAiGeneratedChoicesCount_withoutAddingChoices() {
+        when(questionRepo.save(any())).thenAnswer(i -> i.getArguments()[0]);
+        when(questionChoiceRepo.saveAll(any()))
+                .thenAnswer(i -> new ArrayList<>((Set) i.getArguments()[0]));
+        when(transactionTemplate.execute(any()))
+                .thenAnswer(invocation -> {
+                    TransactionCallback<?> callback = invocation.getArgument(0);
+                    return callback.doInTransaction(null);
+                });
+        var user = new User("email", "username");
+        when(categoryService.getCategoriesByIdsForUser(any(), any()))
+                .thenReturn(List.of(new Category(user.getId(), "C1")));
+
+        var result = questionService.createQuestion(new NewQuestionDto("q", Set.of(choice), Set.of(), 2), user, "k");
+
+        assertEquals(2, result.success().getAiGeneratedChoicesCount());
+        assertThat(result.success().getChoices())
+                .extracting(QuestionChoice::getChoice, QuestionChoice::isCorrect)
+                .containsExactly(tuple("c", true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 11})
+    void createQuestion_returnsFailure_whenAiGeneratedChoicesCountOutOfRange(int count) {
+        var result = questionService.createQuestion(new NewQuestionDto("q", Set.of(choice), Set.of(), count),
+                mock(User.class), "k");
+
+        assertEquals(Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
+                "Number of AI generated choices must be between 0 and 10")), result);
+    }
+
+    @Test
     void createQuestion_propagatesException_whenUnexpectedConstraintViolation() {
         var user = new User("email", "username");
         var category = new Category(user.getId(), "C1");
