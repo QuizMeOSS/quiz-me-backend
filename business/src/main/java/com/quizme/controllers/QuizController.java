@@ -48,9 +48,12 @@ public class QuizController {
 
     @PostMapping("/submit")
     public ResponseEntity<?> submitQuiz(@RequestBody SubmittedQuizDto requestDto,
+                                        @AuthenticationPrincipal UserDetails authUser,
                                         HttpServletRequest request) {
+        var user = userRepo.findByEmail(authUser.getUsername())
+                .get(); // since we were able to authenticate user, then they exist
 
-        var result = quizService.submitQuiz(requestDto);
+        var result = quizService.submitQuiz(requestDto, user);
         if (result.failure() != null) {
             return responseMapper.map(result, request.getRequestURI());
         }

@@ -5,8 +5,14 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface QuizRepo extends JpaRepository<Quiz, Long> {
+    @EntityGraph(attributePaths = {
+            "questions",
+            "questions.choices"
+    }, type = EntityGraph.EntityGraphType.LOAD)
+    Optional<Quiz> findWithQuestionsById(long id);
     // eagerly fetch questions
     @EntityGraph(attributePaths = {
             "questions",

@@ -28,12 +28,20 @@ public interface QuestionRepo extends JpaRepository<Question, Long> {
                               where categorized.id = q.id and c.id in :categoryIds))
             """;
 
-    @EntityGraph(attributePaths = {
-            "choices"
-            // with LOAD type, any other attribute set as Eager will be respected
-            // This is in contrast to FETCH type which overrides them to LAZY
-    }, type = EntityGraph.EntityGraphType.LOAD)
-    List<Question> findAllWithChoicesByUser(User user);
+    /**
+     * Picks up to {@code maxRows} random question IDs of the user, in the database.
+     * A question is included if it belongs to any of the given categories (when {@code filterCategories} is true).
+     */
+    @Query("""
+            select q.id from Question q
+            where q.user = :user
+              and (:filterCategories = false
+                   or exists (select 1 from Question categorized join categorized.categories c
+                              where categorized.id = q.id and c.id in :categoryIds))
+            order by random()
+            limit :maxRows
+            """)
+    List<Long> findRandomIdsByUser(User user, Set<Long> categoryIds, boolean filterCategories, int maxRows);
 
     @EntityGraph(attributePaths = {"choices", "categories"})
     List<Question> findAllWithChoicesByUserAndIdIn(User user, Collection<Long> ids, Sort sort);

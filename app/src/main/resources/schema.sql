@@ -93,7 +93,8 @@ CREATE TABLE quizzes_attempts (
     quiz_id BIGINT,
     question_id BIGINT,
     choice_id SMALLINT NOT NULL,
-	PRIMARY KEY (quiz_id, question_id),
+    -- a question can have several correct choices, so an attempt is one chosen choice and a question can have many
+    PRIMARY KEY (quiz_id, question_id, choice_id),
     CONSTRAINT fk_qa_choice FOREIGN KEY (quiz_id, question_id, choice_id)
         REFERENCES quizzes_choices (quiz_id, question_id, choice_id) ON DELETE CASCADE -- deleting a question removes its attempts, not the quiz
 );

@@ -2,8 +2,11 @@ package com.quizme.controllers;
 
 import com.quizme.auth.TokenToUserFilter;
 import com.quizme.dto.NewQuizDto;
+import com.quizme.dto.QuizChoiceReportDto;
 import com.quizme.dto.QuizDto;
 import com.quizme.dto.QuizQuestionDto;
+import com.quizme.dto.QuizQuestionReportDto;
+import com.quizme.dto.QuizReportDto;
 import com.quizme.dto.SubmittedQuizDto;
 import com.quizme.entities.User;
 import com.quizme.exceptionhandler.ApiError;
@@ -37,6 +40,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @WebMvcTest(controllers = QuizController.class,
@@ -100,9 +104,14 @@ class QuizControllerTest {
     }
 
     @Test
+    @WithMockUser(username = "user@email.com")
     void submitQuiz_happyScenario() {
-        Result<Void> result = Result.success(null);
-        when(quizService.submitQuiz(any())).thenReturn(result);
+        var expectedReport = new QuizReportDto(1, 1, 2, 50.0, List.of(
+                new QuizQuestionReportDto(1, "q1", true, List.of(new QuizChoiceReportDto(1, "c1", true, true))),
+                new QuizQuestionReportDto(2, "q2", false, List.of(new QuizChoiceReportDto(1, "c1", true, false)))));
+        var user = new User("e", "u");
+        when(userRepo.findByEmail(any())).thenReturn(Optional.of(user));
+        when(quizService.submitQuiz(any(), eq(user))).thenReturn(Result.success(expectedReport));
 
         restTestClient.post()
                 .uri("/api/quiz/submit")
@@ -110,13 +119,16 @@ class QuizControllerTest {
                 .exchange()
                 .expectStatus()
                 .is2xxSuccessful()
-                .expectBody(Void.class);
+                .expectBody(QuizReportDto.class)
+                .consumeWith(report -> assertEquals(expectedReport, report.getResponseBody()));
     }
 
     @Test
+    @WithMockUser(username = "user@email.com")
     void submitQuiz_failureIsMappedToApiError() {
-        Result<Void> result = Result.failure(new Failure(FailureReason.NOT_FOUND, "error"));
-        when(quizService.submitQuiz(any())).thenReturn(result);
+        Result<QuizReportDto> result = Result.failure(new Failure(FailureReason.NOT_FOUND, "error"));
+        when(userRepo.findByEmail(any())).thenReturn(Optional.of(mock(User.class)));
+        when(quizService.submitQuiz(any(), any())).thenReturn(result);
 
         restTestClient.post()
                 .uri("/api/quiz/submit")

@@ -2,7 +2,11 @@ package com.quizme.services;
 
 import com.quizme.aspects.Idempotent;
 import com.quizme.dto.NewQuizDto;
+import com.quizme.dto.QuizChoiceReportDto;
 import com.quizme.dto.QuizDto;
+import com.quizme.dto.QuizQuestionAttemptDto;
+import com.quizme.dto.QuizQuestionReportDto;
+import com.quizme.dto.QuizReportDto;
 import com.quizme.dto.SubmittedQuizDto;
 import com.quizme.entities.*;
 import com.quizme.exceptionhandler.result.Failure;
@@ -14,14 +18,12 @@ import com.quizme.repos.QuizRepo;
 import com.quizme.services.questionspicker.InsufficientQuestionsException;
 import com.quizme.services.questionspicker.QuestionsPickerContext;
 import com.quizme.services.questionspicker.QuestionsPickerFactory;
-import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -61,7 +63,7 @@ public class QuizService {
     @Idempotent(payload = "requestDto")
     public Result<QuizDto> createQuiz(NewQuizDto requestDto, User user, String idempotencyKey) {
         var questionsPicker = questionsPickerFactory.createPicker(requestDto.questionsPickingStrategy(),
-                new QuestionsPickerContext(user, questionRepo));
+                new QuestionsPickerContext(user, questionRepo, requestDto.categoryIds()));
         Set<Question> pickedQuestions;
         try {
             pickedQuestions = questionsPicker.pick(requestDto.questionsCount());
@@ -104,46 +106,96 @@ public class QuizService {
         });
     }
 
-    public Result<Void> submitQuiz(SubmittedQuizDto requestDto) {
-        var quizOptional = quizRepo.findById(requestDto.quizId());
-        if (quizOptional.isEmpty()) {
+    public Result<QuizReportDto> submitQuiz(SubmittedQuizDto requestDto, User user) {
+        return transactionTemplate.execute(_ -> submitQuizInTransaction(requestDto, user));
+    }
+
+    private Result<QuizReportDto> submitQuizInTransaction(SubmittedQuizDto requestDto, User user) {
+        var quiz = quizRepo.findWithQuestionsById(requestDto.quizId())
+                // quiz ids are auto-incrementing so no collision should happen, but just for safety.
+                .filter(q -> Objects.equals(q.getUser().getId(), user.getId()))
+                .orElse(null);
+        if (quiz == null) {
             return Result.failure(new Failure(FailureReason.NOT_FOUND, "Quiz not found"));
         }
-        var quiz = quizOptional.get();
-        try {
-            updateQuizAndAttempts(requestDto, quiz);
-            return Result.success(null);
-        } catch (DataIntegrityViolationException e) {
-            if (violatedQuestionChoiceUniqueness(e)) {
-                return Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
-                        "Found question with multiple answers"));
-            }
-            throw e;
+        if (quiz.getSubmittedAt() != null) {
+            return Result.failure(new Failure(FailureReason.VALIDATION_FAILED, "Quiz already submitted"));
         }
+
+        var attempts = requestDto.attempts() == null ? List.<QuizQuestionAttemptDto>of() : requestDto.attempts();
+        var selectedChoices = groupSelectedChoices(attempts);
+        var invalidAttempt = findInvalidAttempt(quiz, attempts);
+        if (invalidAttempt != null) {
+            return Result.failure(invalidAttempt);
+        }
+        var unanswered = quiz.getQuestions().stream()
+                .anyMatch(qq -> !selectedChoices.containsKey(qq.getId().getQuestionId()));
+        if (unanswered) {
+            return Result.failure(new Failure(FailureReason.VALIDATION_FAILED,
+                    "All questions must be answered"));
+        }
+
+        quiz.setSubmittedAt(LocalDateTime.now());
+        saveQuizAttempts(requestDto.quizId(), selectedChoices);
+        // update existing quiz
+        quizRepo.save(quiz);
+
+        return Result.success(buildReport(quiz, selectedChoices));
     }
 
-    private boolean violatedQuestionChoiceUniqueness(DataIntegrityViolationException e) {
-        return e.getCause() instanceof ConstraintViolationException constraintViolationException
-                && constraintViolationException.getKind().equals(ConstraintViolationException.ConstraintKind.UNIQUE)
-                && "quizzes_attempts_pkey".equals(constraintViolationException.getConstraintName());
+    /**
+     * @return the chosen choices ids of each question
+     */
+    private Map<Long, Set<Short>> groupSelectedChoices(List<QuizQuestionAttemptDto> attempts) {
+        var selected = new HashMap<Long, Set<Short>>();
+        attempts.forEach(a -> selected.computeIfAbsent(a.questionId(), _ -> new HashSet<>()).add(a.choiceId()));
+        return selected;
     }
 
-    private void updateQuizAndAttempts(SubmittedQuizDto requestDto, Quiz quiz) {
-        transactionTemplate.execute(_ -> {
-            quiz.setSubmittedAt(LocalDateTime.now());
-            saveQuizAttempts(requestDto);
-            // update existing quiz
-            quizRepo.save(quiz);
-            return null;
-        });
-
+    private Failure findInvalidAttempt(Quiz quiz, List<QuizQuestionAttemptDto> attempts) {
+        var choicesByQuestion = quiz.getQuestions().stream()
+                .collect(Collectors.toMap(qq -> qq.getId().getQuestionId(),
+                        qq -> qq.getChoices().stream().map(c -> c.getId().getChoiceId())
+                                .collect(Collectors.toSet())));
+        for (var attempt : attempts) {
+            var choices = choicesByQuestion.get(attempt.questionId());
+            if (choices == null) {
+                return new Failure(FailureReason.VALIDATION_FAILED,
+                        String.format("Question %d is not part of the quiz", attempt.questionId()));
+            }
+            if (!choices.contains(attempt.choiceId())) {
+                return new Failure(FailureReason.VALIDATION_FAILED,
+                        String.format("Choice %d is not a choice of question %d",
+                                attempt.choiceId(), attempt.questionId()));
+            }
+        }
+        return null;
     }
 
-    private void saveQuizAttempts(SubmittedQuizDto requestDto) {
-        var quizAttempts = requestDto.attempts()
-                .stream()
-                .map(a -> new QuizAttempt(requestDto.quizId(), a.questionId(), a.choiceId()))
+    private void saveQuizAttempts(long quizId, Map<Long, Set<Short>> selectedChoices) {
+        var quizAttempts = selectedChoices.entrySet().stream()
+                .flatMap(e -> e.getValue().stream().map(choiceId -> new QuizAttempt(quizId, e.getKey(), choiceId)))
                 .toList();
         quizAttemptRepo.saveAll(quizAttempts);
+    }
+
+    private QuizReportDto buildReport(Quiz quiz, Map<Long, Set<Short>> selectedChoices) {
+        var questions = quiz.getQuestions().stream()
+                .sorted(Comparator.comparingLong(qq -> qq.getId().getQuestionId()))
+                .map(qq -> buildQuestionReport(qq, selectedChoices.get(qq.getId().getQuestionId())))
+                .toList();
+        return QuizReportDto.of(quiz.getId(), questions);
+    }
+
+    private QuizQuestionReportDto buildQuestionReport(QuizQuestion quizQuestion, Set<Short> selected) {
+        var choices = quizQuestion.getChoices().stream()
+                .sorted(Comparator.comparingInt(c -> c.getId().getChoiceId()))
+                .map(c -> new QuizChoiceReportDto(c.getId().getChoiceId(), c.getChoice(), c.isCorrect(),
+                        selected.contains(c.getId().getChoiceId())))
+                .toList();
+        // answered correctly only when all the correct choices, and nothing else, are chosen
+        var isCorrect = choices.stream().allMatch(c -> c.isCorrect() == c.selected());
+        return new QuizQuestionReportDto(quizQuestion.getId().getQuestionId(),
+                quizQuestion.getQuestion().getQuestion(), isCorrect, choices);
     }
 }

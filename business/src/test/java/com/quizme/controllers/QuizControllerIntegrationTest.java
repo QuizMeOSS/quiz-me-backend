@@ -112,6 +112,40 @@ class QuizControllerIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void createQuiz_USES_onlyQuestionsInSelectedCategories_WHEN_categoriesSpecified() {
+        categoryService.createCategory(new NewCategoryDto("c1"), user, "k");
+        categoryService.createCategory(new NewCategoryDto("c2"), user, "k2");
+        categoryService.createCategory(new NewCategoryDto("c3"), user, "k3");
+        questionService.createQuestion(new NewQuestionDto("in c1", Set.of(choice), Set.of(1L)), user, "k4");
+        questionService.createQuestion(new NewQuestionDto("in c2", Set.of(choice), Set.of(2L)), user, "k5");
+        questionService.createQuestion(new NewQuestionDto("in c2 and c3", Set.of(choice), Set.of(2L, 3L)), user, "k6");
+        questionService.createQuestion(new NewQuestionDto("in c3", Set.of(choice), Set.of(3L)), user, "k7");
+
+        restTestClient.post()
+                .uri("/api/quiz/new")
+                .body(new NewQuizDto(2, QuestionsPicker.Strategy.RANDOM, Set.of(1L, 2L)))
+                .cookie("access_token", accessToken)
+                .header("Idempotency-Key", "idk1")
+                .exchange()
+                .expectBody(QuizDto.class)
+                .consumeWith(quiz -> assertThat(quiz.getResponseBody().questions())
+                        .extracting(QuizQuestionDto::question)
+                        .hasSize(2)
+                        .isSubsetOf("in c1", "in c2", "in c2 and c3"));
+
+        // only 2 questions are in c3
+        restTestClient.post()
+                .uri("/api/quiz/new")
+                .body(new NewQuizDto(3, QuestionsPicker.Strategy.RANDOM, Set.of(3L)))
+                .cookie("access_token", accessToken)
+                .header("Idempotency-Key", "idk2")
+                .exchange()
+                .expectBody(ApiError.class)
+                .consumeWith(error -> assertEquals("Requested quiz to contain 3 questions, " +
+                        "but user has 2 applicable questions only", error.getResponseBody().message()));
+    }
+
+    @Test
     void createQuiz_RETURNS_Http400_WHEN_insufficientQuestions() {
         var newQ1Dto = new NewQuestionDto("q1", Set.of(choice), Set.of(1L));
         categoryService.createCategory(new NewCategoryDto("new"), user, "k");
@@ -166,7 +200,12 @@ class QuizControllerIntegrationTest extends IntegrationTest {
                 .exchange()
                 .expectStatus()
                 .is2xxSuccessful()
-                .expectBody(Void.class);
+                .expectBody(QuizReportDto.class)
+                .consumeWith(report -> {
+                    // question 1 chose the wrong choice
+                    assertEquals(2, report.getResponseBody().correctCount());
+                    assertEquals(3, report.getResponseBody().totalCount());
+                });
 
         // assert submission is stored in database
         List<Quiz> savedQuizzes = quizRepo.findWithQuestionsByUserId(user.getId());
@@ -211,25 +250,24 @@ class QuizControllerIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * Each question must have only 1 answer, multiple answers per question
-     * violates PK constraint and should be rejected
+     * A question can have several correct choices, so several attempts per question are allowed
+     * and the question is answered correctly only when all its correct choices are chosen.
      */
     @Test
-    void submitQuiz_RETURNS_400_WHEN_multipleAttemptsPerQuestion() {
+    void submitQuiz_SAVES_oneAttemptPerChosenChoice_WHEN_questionHasMultipleCorrectChoices() {
         categoryService.createCategory(new NewCategoryDto("new"), user, "k");
 
-        // for simplicity, assume quiz has 1 question
         QuestionChoiceDto q1choice1 = new QuestionChoiceDto(1, "c1", true);
-        QuestionChoiceDto q1choice2 = new QuestionChoiceDto(2, "c2", false);
-        var newQ1Dto = new NewQuestionDto("q1", Set.of(q1choice1, q1choice2), Set.of(1L));
+        QuestionChoiceDto q1choice2 = new QuestionChoiceDto(2, "c2", true);
+        QuestionChoiceDto q1choice3 = new QuestionChoiceDto(3, "c3", false);
+        var newQ1Dto = new NewQuestionDto("q1", Set.of(q1choice1, q1choice2, q1choice3), Set.of(1L));
         questionService.createQuestion(newQ1Dto, user, "k3");
 
         var newQuizDto = new NewQuizDto(1, QuestionsPicker.Strategy.RANDOM);
         var quizDto = quizService.createQuiz(newQuizDto, user, "k2").success();
 
-        // 2 attempts for same question -> invalid
-        var attempt1 = new QuizQuestionAttemptDto(1L, (short) 2);
-        var attempt2 = new QuizQuestionAttemptDto(1L, (short) 1);
+        var attempt1 = new QuizQuestionAttemptDto(1L, (short) 1);
+        var attempt2 = new QuizQuestionAttemptDto(1L, (short) 2);
         var submitQuizDto = new SubmittedQuizDto(quizDto.id(), List.of(attempt1, attempt2));
 
         restTestClient.post()
@@ -238,14 +276,16 @@ class QuizControllerIntegrationTest extends IntegrationTest {
                 .cookie("access_token", accessToken)
                 .exchange()
                 .expectStatus()
-                .isBadRequest()
-                .expectBody(ApiError.class)
-                .consumeWith(error -> {
-                    assertEquals(400, error.getResponseBody().status());
-                    assertEquals("VALIDATION_FAILED", error.getResponseBody().error());
-                    assertEquals("Found question with multiple answers", error.getResponseBody().message());
-                    assertEquals("/api/quiz/submit", error.getResponseBody().path());
+                .is2xxSuccessful()
+                .expectBody(QuizReportDto.class)
+                .consumeWith(report -> {
+                    assertEquals(100.0, report.getResponseBody().percentage());
+                    assertTrue(report.getResponseBody().questions().getFirst().isCorrect());
                 });
-    }
 
+        var quizAttempts = quizAttemptRepo.findAllByIdQuizId(quizDto.id());
+        assertEquals(2, quizAttempts.size());
+        assertTrue(quizAttempts.contains(new QuizAttempt(quizDto.id(), 1L, (short) 1)));
+        assertTrue(quizAttempts.contains(new QuizAttempt(quizDto.id(), 1L, (short) 2)));
+    }
 }
